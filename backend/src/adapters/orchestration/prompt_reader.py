@@ -1,4 +1,4 @@
-"""Jinja2 prompt template reader for orchestration."""
+"""Jinja2 prompt template reader for clinical orchestration."""
 
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -38,17 +38,17 @@ class PromptTemplateReader:
 
 def build_agent_prompt(
     role: AgentRole,
-    ticker: str,
-    user_thesis: Optional[str] = None,
-    bull_case_output: Optional[str] = None,
-    bear_case_output: Optional[str] = None,
-    capital: Optional[float] = None,
-    risk_tolerance: Optional[str] = None,
-    current_price: Optional[float] = None,
+    patient_age: Optional[int] = None,
+    patient_gender: Optional[str] = None,
+    presenting_symptoms: Optional[list] = None,
+    symptom_duration_days: Optional[int] = None,
+    current_medications: Optional[list] = None,
+    medical_history: Optional[list] = None,
+    additional_notes: Optional[str] = None,
+    medical_context: Optional[list] = None,
     **extra_context
 ) -> str:
-    """
-    Build agent system prompt by rendering the appropriate Jinja2 template."""
+    """Build clinical agent system prompt by rendering the appropriate Jinja2 template."""
     persona = get_persona(role)
     reader = PromptTemplateReader()
 
@@ -56,15 +56,14 @@ def build_agent_prompt(
         "name": persona.name,
         "title": persona.title,
         "voice": persona.voice,
-        "ticker": ticker,
-        "user_thesis": user_thesis,
-        "bull_case_output": bull_case_output,
-        "bear_case_output": bear_case_output,
-        "capital": capital,
-        "risk_tolerance": risk_tolerance,
-        "current_price": current_price,
-        "bull_analyst_name": "Chidi Okonkwo",
-        "bear_analyst_name": "Amara Nwosu",
+        "patient_age": patient_age,
+        "patient_gender": patient_gender,
+        "presenting_symptoms": presenting_symptoms or [],
+        "symptom_duration_days": symptom_duration_days or 1,
+        "current_medications": current_medications or [],
+        "medical_history": medical_history or [],
+        "additional_notes": additional_notes,
+        "medical_context": medical_context or [],
         **extra_context
     }
 

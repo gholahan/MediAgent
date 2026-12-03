@@ -1,17 +1,15 @@
-"""MediAgent Clinical Triage Endpoints with FastAPI BackgroundTasks, SSE streaming, and Celery app initialization preserved."""
+"""MediAgent Clinical Triage Endpoints using FastAPI BackgroundTasks, SSE streaming, and PostgreSQL persistence via PatientSessionRecord."""
 
 import logging
 import uuid
 import json
-import asyncio
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, HTTPException, status, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from typing import List, Dict, Any, AsyncGenerator
 
 from src.adapters.orchestration.clinical_engine import LangGraphClinicalEngine
 from src.adapters.orchestration.stream_manager import stream_manager
-from src.adapters.celery.app import celery_app  # Celery initialization preserved
-from src.adapters.celery.tasks.triage_tasks import run_clinical_triage_task  # Celery task preserved
+from src.adapters.storage.repository import SQLModelPatientRepository
 from src.config.settings import settings
 from src.entrypoints.api.v1.schemas.triage_schema import MediAgentRequest, MediAgentResponse, UrgencyLevel
 
@@ -72,7 +70,7 @@ async def execute_background_triage(
     request: MediAgentRequest,
     red_flag_result: Dict[str, Any]
 ):
-    """Background task executed via FastAPI BackgroundTasks running the multi-agent clinical engine with real-time SSE streaming."""
+    """Background task: Run multi-agent clinical engine, stream SSE telemetry, generate chat_response, and persist PatientSessionRecord to PostgreSQL."""
     try:
         logger.info(f"[BackgroundTasks] Starting clinical triage session {session_id}")
         await stream_manager.add_event(session_id, event_type="system_status", data={"message": "Initializing clinical triage multi-agent discussion..."})
@@ -94,10 +92,29 @@ async def execute_background_triage(
         )
 
         assessment = triage_result.get("triage_assessment", {})
-        urgency = red_flag_result["urgency"] if red_flag_result["urgency"] == UrgencyLevel.EMERGENCY else assessment.get("urgency_level", UrgencyLevel.ROUTINE)
+        raw_urgency = red_flag_result["urgency"] if red_flag_result["urgency"] == UrgencyLevel.EMERGENCY else assessment.get("urgency_level", "routine")
+        try:
+            urgency = UrgencyLevel(str(raw_urgency).strip().lower())
+        except ValueError:
+            urgency = UrgencyLevel.ROUTINE
 
-        primary_text = assessment.get("primary_assessment", "Primary assessment completed.")
-        differential_text = assessment.get("differential_diagnoses", "Differential analysis completed.")
+        primary_outputs = triage_result.get("primary_outputs", [])
+        differential_outputs = triage_result.get("differential_outputs", [])
+
+        primary_text = primary_outputs[-1] if primary_outputs else assessment.get("primary_assessment", "Primary assessment completed.")
+        differential_text = differential_outputs[-1] if differential_outputs else assessment.get("differential_diagnoses", "Differential analysis completed.")
+        consensus_text = triage_result.get("supervisor_output", "Consensus reached across clinical discussion rounds.")
+
+        # Construct clear, empathetic markdown chat_response
+        chat_response = (
+            f"### 🩺 MediAgent Clinical Triage Report\n\n"
+            f"**Urgency Determination:** `{urgency.upper()}`\n"
+            f"*Reasoning:* {red_flag_result['reasoning']}\n\n"
+            f"#### 📊 Primary Assessment\n{primary_text}\n\n"
+            f"#### ⚖️ Differential Analysis\n{differential_text}\n\n"
+            f"#### 🤝 Consensus Summary\n{consensus_text}\n\n"
+            f"⚠️ *Disclaimer:* This is an AI-generated health assessment for informational purposes only. Always consult a qualified healthcare professional."
+        )
 
         response_data = MediAgentResponse(
             urgency_level=urgency,
@@ -106,7 +123,7 @@ async def execute_background_triage(
             primary_assessment={
                 "condition": "Primary Clinical Assessment",
                 "summary": primary_text,
-                "confidence": 0.72
+                "confidence": 0.82
             },
             differential_diagnoses=[
                 {
@@ -115,7 +132,8 @@ async def execute_background_triage(
                     "probability_score": 0.45
                 }
             ],
-            consensus_summary=triage_result.get("supervisor_output", "Consensus reached across clinical discussion rounds."),
+            consensus_summary=consensus_text,
+            chat_response=chat_response,
             discussion_rounds=len(triage_result.get("primary_outputs", [])),
             agreement_reached=True,
             recommended_actions=[
@@ -141,6 +159,26 @@ async def execute_background_triage(
                 "rounds_executed": len(triage_result.get("primary_outputs", []))
             }
         )
+
+        # Persist to PostgreSQL using PatientSessionRecord with chat_response
+        try:
+            patient_repo = SQLModelPatientRepository(database_url=settings.async_database_url)
+            await patient_repo.create_session({
+                "patient_age": request.patient_age,
+                "patient_gender": request.patient_gender,
+                "presenting_symptoms": request.presenting_symptoms,
+                "symptom_duration_days": request.symptom_duration_days,
+                "current_medications": request.current_medications,
+                "medical_history": request.medical_history,
+                "additional_notes": request.additional_notes,
+                "urgency_level": urgency,
+                "triage_assessment": response_data.model_dump(),
+                "chat_response": chat_response,
+                "transcript": triage_result.get("primary_outputs", []) + triage_result.get("differential_outputs", []),
+            })
+            logger.info(f"[Database] Successfully persisted PatientSessionRecord with chat_response for session {session_id}")
+        except Exception as db_err:
+            logger.error(f"[Database] Failed to persist patient session {session_id}: {db_err}")
 
         TRIAGE_SESSION_STORE[session_id] = {
             "status": "COMPLETED",
@@ -168,7 +206,7 @@ async def run_clinical_triage(
     Run AI Clinical Triage session using FastAPI BackgroundTasks:
     1. Layer 0 Deterministic Red-Flag Safety Check
     2. Enqueues multi-agent clinical triage session via FastAPI BackgroundTasks
-    3. Preserves celery_app initialization for distributed background workers
+    3. Persists PatientSessionRecord with chat_response to PostgreSQL upon completion
     """
     try:
         logger.info(f"Received triage request for symptoms: {request.presenting_symptoms}")

@@ -41,6 +41,7 @@ class SQLModelPatientRepository:
                 additional_notes=session_data.get("additional_notes"),
                 urgency_level=session_data.get("urgency_level"),
                 triage_assessment=session_data.get("triage_assessment"),
+                chat_response=session_data.get("chat_response"),
                 transcript=session_data.get("transcript", []),
             )
             session.add(record)

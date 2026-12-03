@@ -231,9 +231,11 @@ class LangGraphClinicalEngine:
                 run_id=run_id,
                 event_type="agent_turn",
                 node_name=role.value,
-                agent_name=role_name,
-                content=output_content,
-                round_number=round_count
+                data={
+                    "agent_name": role_name,
+                    "content": output_content,
+                    "round_number": round_count
+                }
             )
 
         return {
@@ -277,8 +279,11 @@ class LangGraphClinicalEngine:
             await stream_manager.add_event(
                 run_id=run_id,
                 event_type="arbitrator_verdict",
-                verdict=urgency,
-                assessment=assessment
+                node_name="arbitrator",
+                data={
+                    "verdict": urgency,
+                    "assessment": assessment
+                }
             )
 
         return {

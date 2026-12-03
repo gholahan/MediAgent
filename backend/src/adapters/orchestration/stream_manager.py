@@ -1,10 +1,10 @@
-"""Stream Manager - Redis-backed event buffer and SSE streaming manager for LangGraph debate runs (supports Celery worker & FastAPI process sharing)."""
+"""Stream Manager - Redis-backed event buffer and SSE streaming manager for LangGraph discussion runs (supports Celery worker & FastAPI process sharing)."""
 
 import asyncio
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, AsyncGenerator
 import redis
 
 from src.config.settings import settings
@@ -20,7 +20,7 @@ def _sanitize_data(obj: Any) -> Any:
         return {str(k): _sanitize_data(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [_sanitize_data(item) for item in obj]
-    if hasattr(obj, "content"):  # LangChain Message objects (AIMessage, HumanMessage, ToolMessage)
+    if hasattr(obj, "content"):
         return f"{type(obj).__name__}: {str(obj.content)[:300]}"
     try:
         json.dumps(obj)
@@ -30,7 +30,7 @@ def _sanitize_data(obj: Any) -> Any:
 
 
 class DebateRunStreamManager:
-    """Manages Redis-backed event buffers, state, and sequence numbering for real-time SSE streaming across Celery and FastAPI."""
+    """Manages Redis-backed event buffers, state, and sequence numbering for real-time SSE streaming across background tasks and FastAPI."""
 
     def __init__(self):
         self._redis_client = None
@@ -117,7 +117,6 @@ class DebateRunStreamManager:
         sanitized_result = _sanitize_data(tool_result)
         sanitized_data = _sanitize_data(data)
 
-        # Always maintain local fallback buffer as well for resilience with bounded memory eviction (max 50 runs)
         if run_id not in self._fallback_buffers:
             if len(self._fallback_buffers) >= 50:
                 oldest_run = next(iter(self._fallback_buffers))
@@ -152,8 +151,8 @@ class DebateRunStreamManager:
                 redis_seq = r.incr(seq_key)
                 event["seq"] = redis_seq
                 r.rpush(list_key, json.dumps(event))
-                r.expire(list_key, 86400)  # 24-hour TTL eviction per run
-                r.expire(seq_key, 86400)  # 24-hour TTL eviction per run
+                r.expire(list_key, 86400)
+                r.expire(seq_key, 86400)
                 return event
             except Exception as e:
                 logger.debug(f"[StreamManager] Redis add_event error ({e}), using local buffer.")
@@ -170,7 +169,7 @@ class DebateRunStreamManager:
         if r:
             try:
                 state_key = f"debate:state:{run_id}"
-                r.set(state_key, json.dumps(sanitized_state), ex=86400)  # 24-hour TTL eviction per run
+                r.set(state_key, json.dumps(sanitized_state), ex=86400)
             except Exception as e:
                 logger.debug(f"[StreamManager] Redis set_state error ({e}).")
 
@@ -198,7 +197,6 @@ class DebateRunStreamManager:
             except Exception as e:
                 logger.debug(f"[StreamManager] Redis get_events_after error ({e}).")
 
-        # Fallback to local buffer if redis returned nothing
         if not events:
             events = self._fallback_buffers.get(run_id, [])
 
@@ -215,6 +213,25 @@ class DebateRunStreamManager:
             except Exception as e:
                 logger.debug(f"[StreamManager] Redis get_latest_seq error ({e}).")
         return self._fallback_sequences.get(run_id, 0)
+
+    async def stream_events(self, run_id: str) -> AsyncGenerator[Dict[str, Any], None]:
+        """Stream events asynchronously for SSE endpoints."""
+        last_seq = 0
+        max_idle_seconds = 300
+        idle_time = 0
+
+        while idle_time < max_idle_seconds:
+            events = await self.get_events_after(run_id, last_seq)
+            if events:
+                for ev in events:
+                    yield ev
+                    last_seq = max(last_seq, ev["seq"])
+                    if ev["event_type"] in ("run_complete", "run_error"):
+                        return
+                idle_time = 0
+            else:
+                await asyncio.sleep(0.5)
+                idle_time += 0.5
 
 
 # Global singleton instance

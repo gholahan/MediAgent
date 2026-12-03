@@ -1,170 +1,112 @@
-"""Document ingestion API endpoints using FastAPI BackgroundTasks replicating ingest_pdf_document pipeline."""
+"""Clinical Document Ingestion Endpoints."""
 
 import logging
 import uuid
+from fastapi import APIRouter, HTTPException, status, BackgroundTasks
 from typing import Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 
-from src.adapters.storage.models import UserRecord
-from src.entrypoints.api.dependencies import get_current_user
+from src.adapters.storage.vector_store import PgVectorStore
+from src.adapters.embeddings.voyage_embedding import VoyageAIEmbeddingAdapter
+from src.domain.services.chunking import ChunkingService
 from src.adapters.ingestion.pdf_downloader import PDFDownloader
 from src.adapters.ingestion.pdf_extractor import PDFExtractorAdapter
-from src.domain.services.chunking import ChunkingService
-from src.adapters.embeddings.voyage_embedding import VoyageAIEmbeddingAdapter
-from src.adapters.storage.vector_store import PgVectorStore
-from src.adapters.storage.repository import SQLModelCompanyRepository
-from src.application.use_cases.ingest_company import IngestCompanyDocumentUseCase
+from src.application.use_cases.ingest_clinical_guideline import IngestClinicalGuidelineUseCase
 from src.config.settings import settings
 from src.entrypoints.api.v1.schemas.documents import (
-    IngestDocumentRequest,
-    IngestDocumentResponse,
-    TaskStatusResponse,
+    IngestClinicalDocumentRequest,
+    IngestClinicalDocumentResponse,
+    DocumentTaskStatusResponse,
 )
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["Documents"])
+router = APIRouter(tags=["Clinical Document Ingestion"])
 
-# In-memory store for background document ingestion tasks
-DOCUMENT_TASK_STORE: Dict[str, Any] = {}
+DOCUMENT_JOB_STORE: Dict[str, Any] = {}
 
 
-async def execute_background_ingestion(
-    task_id: str,
-    ticker: str,
+async def process_clinical_document_background(
+    job_id: str,
+    title: str,
     pdf_url: str,
-    filing_type: str,
-    fiscal_year: int,
-    quarter: str | None = None,
+    category: str,
 ):
-    """Background task executing the exact IngestCompanyDocumentUseCase pipeline via FastAPI BackgroundTasks."""
     try:
-        logger.info(f"[BackgroundTasks] Starting document ingestion task {task_id} for {ticker} FY{fiscal_year}")
-        DOCUMENT_TASK_STORE[task_id] = {"status": "PROCESSING", "result": None}
+        DOCUMENT_JOB_STORE[job_id] = {"status": "PROCESSING", "title": title}
 
-        pdf_downloader = PDFDownloader()
-        pdf_extractor = PDFExtractorAdapter()
-        chunking_service = ChunkingService(chunk_size=2000, chunk_overlap=200)
-        embedding_service = VoyageAIEmbeddingAdapter(api_key=settings.VOYAGE_API_KEY)
-        vector_store = PgVectorStore(database_url=settings.DATABASE_URL)
-        company_repo = SQLModelCompanyRepository(database_url=settings.DATABASE_URL)
-
-        use_case = IngestCompanyDocumentUseCase(
-            pdf_downloader=pdf_downloader,
-            pdf_extractor=pdf_extractor,
-            chunking_service=chunking_service,
-            embedding_service=embedding_service,
-            vector_store=vector_store,
-            company_repo=company_repo,
+        use_case = IngestClinicalGuidelineUseCase(
+            pdf_downloader=PDFDownloader(),
+            pdf_extractor=PDFExtractorAdapter(),
+            chunking_service=ChunkingService(chunk_size=2000, chunk_overlap=200),
+            embedding_service=VoyageAIEmbeddingAdapter(api_key=settings.VOYAGE_API_KEY),
+            vector_store=PgVectorStore(database_url=settings.async_database_url),
         )
 
         result = await use_case.execute(
-            ticker=ticker,
+            title=title,
             pdf_url=pdf_url,
-            filing_type=filing_type,
-            fiscal_year=fiscal_year,
-            quarter=quarter,
+            category=category,
         )
 
-        DOCUMENT_TASK_STORE[task_id] = {
+        DOCUMENT_JOB_STORE[job_id] = {
             "status": "COMPLETED",
-            "result": result
+            "title": title,
+            **result,
         }
-        logger.info(f"[BackgroundTasks] Completed document ingestion task {task_id}")
-
     except Exception as e:
-        logger.error(f"[BackgroundTasks] Error in document ingestion task {task_id}: {e}", exc_info=True)
-        DOCUMENT_TASK_STORE[task_id] = {
+        logger.error(f"Error in document ingestion job {job_id}: {e}", exc_info=True)
+        DOCUMENT_JOB_STORE[job_id] = {
             "status": "FAILED",
+            "title": title,
             "error": str(e)
         }
 
 
-@router.post("/ingest", response_model=IngestDocumentResponse, status_code=status.HTTP_202_ACCEPTED)
-async def ingest_document(
-    request: IngestDocumentRequest,
+@router.post("/documents/ingest", response_model=IngestClinicalDocumentResponse, status_code=status.HTTP_202_ACCEPTED)
+async def ingest_clinical_document(
+    request: IngestClinicalDocumentRequest,
     background_tasks: BackgroundTasks,
-    current_user: UserRecord = Depends(get_current_user),
 ):
-    """
-    Start background ingestion of a company financial document using FastAPI BackgroundTasks.
-    """
     try:
-        # Validate filing_type
-        valid_types = ["annual_report", "quarterly", "news"]
-        if request.filing_type not in valid_types:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid filing_type. Must be one of: {valid_types}"
-            )
-
-        # Validate quarter for quarterly reports
-        if request.filing_type == "quarterly" and not request.quarter:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="quarter is required for quarterly reports"
-            )
-
-        if request.quarter and request.quarter not in ["Q1", "Q2", "Q3", "Q4"]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="quarter must be one of: Q1, Q2, Q3, Q4"
-            )
-
-        task_id = str(uuid.uuid4())
-        DOCUMENT_TASK_STORE[task_id] = {
-            "status": "PENDING",
-            "result": None
-        }
+        job_id = str(uuid.uuid4())
+        DOCUMENT_JOB_STORE[job_id] = {"status": "PENDING", "title": request.title}
 
         background_tasks.add_task(
-            execute_background_ingestion,
-            task_id=task_id,
-            ticker=request.ticker.upper(),
+            process_clinical_document_background,
+            job_id=job_id,
+            title=request.title,
             pdf_url=str(request.pdf_url),
-            filing_type=request.filing_type,
-            fiscal_year=request.fiscal_year,
-            quarter=request.quarter,
+            category=request.category,
         )
 
-        return IngestDocumentResponse(
-            task_id=task_id,
-            ticker=request.ticker.upper(),
-            filing_type=request.filing_type,
-            fiscal_year=request.fiscal_year,
-            quarter=request.quarter,
+        return IngestClinicalDocumentResponse(
+            task_id=job_id,
+            title=request.title,
+            category=request.category,
             status="PENDING",
-            message=f"Document ingestion started for {request.ticker.upper()} - {request.filing_type} FY{request.fiscal_year}",
+            message=f"Ingestion pipeline initiated for '{request.title}'.",
         )
-
-    except HTTPException:
-        raise
     except Exception as e:
-        logger.error(f"Failed to start ingestion task: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to start ingestion task: {str(e)}"
+            detail=f"Failed to start ingestion: {str(e)}"
         )
 
 
-@router.get("/ingest/status/{task_id}", response_model=TaskStatusResponse)
-async def get_task_status(
-    task_id: str,
-    current_user: UserRecord = Depends(get_current_user),
-):
-    """
-    Check status of a document ingestion background task.
-    """
-    if task_id not in DOCUMENT_TASK_STORE:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document ingestion task not found"
-        )
+@router.get("/documents/ingest/status/{task_id}", response_model=DocumentTaskStatusResponse)
+async def get_document_task_status(task_id: str):
+    if task_id not in DOCUMENT_JOB_STORE:
+        raise HTTPException(status_code=404, detail="Ingestion task not found")
 
-    task_data = DOCUMENT_TASK_STORE[task_id]
-    return TaskStatusResponse(
+    job = DOCUMENT_JOB_STORE[task_id]
+    response = DocumentTaskStatusResponse(
         task_id=task_id,
-        status=task_data["status"],
-        result=task_data.get("result"),
-        error=task_data.get("error"),
+        status=job["status"],
     )
+
+    if job["status"] == "COMPLETED":
+        response.result = job
+    elif job["status"] == "FAILED":
+        response.error = job.get("error", "Unknown error")
+
+    return response

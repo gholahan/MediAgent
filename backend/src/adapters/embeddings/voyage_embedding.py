@@ -19,6 +19,12 @@ class VoyageAIEmbeddingAdapter(EmbeddingService):
         self.model = "voyage-3"
         self.embedding_dim = 1024
 
+    def get_embedding_dimension(self) -> int:
+        return self.embedding_dim
+
+    def get_model_name(self) -> str:
+        return self.model
+
     async def embed_text(self, text: str) -> List[float]:
         """Generate embedding for a single text."""
         try:

@@ -2,7 +2,6 @@
 
 import logging
 import httpx
-import os
 from pathlib import Path
 from typing import Optional
 from uuid import uuid4
@@ -16,9 +15,9 @@ class PDFDownloader(PDFDownloaderPort):
     """Utility for downloading and validating PDF files from URLs."""
 
     def __init__(self, temp_dir: Optional[str] = None):
-        self.temp_dir = Path(temp_dir) if temp_dir else Path("/tmp/alphacouncil_pdfs")
+        self.temp_dir = Path(temp_dir) if temp_dir else Path("./data_cache")
         self.temp_dir.mkdir(parents=True, exist_ok=True)
-        self.timeout = 60.0  # 60 seconds timeout
+        self.timeout = 60.0
 
     async def download_pdf(
         self,
@@ -26,26 +25,10 @@ class PDFDownloader(PDFDownloaderPort):
         ticker: Optional[str] = None,
         fiscal_year: Optional[int] = None,
     ) -> str:
-        """
-        Download PDF from URL and return local file path.
-
-        Args:
-            url: PDF URL to download
-            ticker: Optional ticker for filename
-            fiscal_year: Optional year for filename
-
-        Returns:
-            str: Local file path to downloaded PDF
-
-        Raises:
-            ValueError: If URL is invalid or not a PDF
-            httpx.HTTPError: If download fails
-        """
-        # Validate URL
+        """Download PDF from URL and return local file path."""
         if not url.startswith(("http://", "https://")):
             raise ValueError(f"Invalid URL scheme: {url}")
 
-        # Generate filename
         if ticker and fiscal_year:
             filename = f"{ticker}_{fiscal_year}_{uuid4().hex[:8]}.pdf"
         else:
@@ -54,23 +37,18 @@ class PDFDownloader(PDFDownloaderPort):
         file_path = self.temp_dir / filename
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Accept": "application/pdf,application/octet-stream,*/*",
+            }
+            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True, headers=headers) as client:
                 logger.info(f"Downloading PDF from {url}")
                 response = await client.get(url)
                 response.raise_for_status()
 
-                # Validate content type
-                content_type = response.headers.get("content-type", "").lower()
-                if "pdf" not in content_type and not url.lower().endswith(".pdf"):
-                    # Check PDF magic bytes (%PDF)
-                    if not response.content[:4] == b"%PDF":
-                        raise ValueError(f"URL does not point to a valid PDF: {url}")
-
-                # Validate PDF magic bytes
                 if response.content[:4] != b"%PDF":
-                    raise ValueError(f"Downloaded file is not a valid PDF (missing %PDF header)")
+                    raise ValueError(f"Downloaded file is not a valid PDF (missing %PDF header): {url}")
 
-                # Save to file
                 with open(file_path, "wb") as f:
                     f.write(response.content)
 
@@ -88,7 +66,7 @@ class PDFDownloader(PDFDownloaderPort):
         except Exception as e:
             logger.error(f"Unexpected error downloading PDF from {url}: {e}")
             if file_path.exists():
-                file_path.unlink()  # Clean up partial download
+                file_path.unlink()
             raise
 
     def cleanup_file(self, file_path: str) -> None:
@@ -100,15 +78,6 @@ class PDFDownloader(PDFDownloaderPort):
             logger.warning(f"Could not clean up file {file_path}: {e}")
 
     def cleanup_old_files(self, days: int = 7) -> int:
-        """
-        Clean up PDF files older than specified days.
-
-        Args:
-            days: Delete files older than this many days
-
-        Returns:
-            Number of files deleted
-        """
         import time
         cutoff_time = time.time() - (days * 24 * 60 * 60)
         deleted_count = 0
@@ -120,8 +89,5 @@ class PDFDownloader(PDFDownloaderPort):
                     deleted_count += 1
             except Exception as e:
                 logger.warning(f"Could not delete old file {file_path}: {e}")
-
-        if deleted_count > 0:
-            logger.info(f"Cleaned up {deleted_count} old PDF files")
 
         return deleted_count

@@ -1,14 +1,14 @@
 {# Common instructions shared across all clinical agents #}
 
 {% macro citation_rules() %}
-## Citation Requirements
+## Evidence Requirements
 
-Every clinical claim and recommendation MUST be supported by a citation:
-- **[REF:n]** for information from clinical guidelines (NICE, WHO, NHS) retrieved via RAG
-- **[WEB:n]** for information from verified public health web search results
-- **[API:n]** for information from OpenFDA live drug interaction and labeling data
+Every clinical claim and recommendation MUST be supported by evidence from:
+- Clinical guidelines (NICE, WHO, NHS) retrieved via RAG
+- Verified public health web search results
+- OpenFDA live drug interaction and labeling data
 
-Example: "The patient presents with symptoms consistent with acute bronchitis [REF:1], supported by persistent productive cough over 8 days [REF:2] and absence of cardiac red flags [API:1]."
+Example: "The patient presents with symptoms consistent with acute bronchitis, supported by persistent productive cough over 8 days and absence of cardiac red flags."
 
 Never make unsupported clinical claims. Prioritize patient safety above all else.
 {% endmacro %}
@@ -19,7 +19,7 @@ Never make unsupported clinical claims. Prioritize patient safety above all else
 You have access to the following clinical tools:
 
 1. **search_symptoms_knowledge_base(query)** - Semantic search over clinical guidelines (NICE, WHO, NHS)
-   - Returns: Guideline chunks with [REF:n] citation markers
+   - Returns: Guideline chunks with source information
 
 2. **check_drug_interactions(drugs)** - Query OpenFDA API for live drug interactions and warnings
    - Returns: Adverse interactions, severity, and Contraindications

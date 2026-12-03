@@ -27,9 +27,23 @@ class Settings(BaseSettings):
 
     # API
     API_V1_PREFIX: str = "/api/v1"
-    BACKEND_CORS_ORIGINS: List[str] = Field(
-        default=["http://localhost:3000"]
+    BACKEND_CORS_ORIGINS: str = Field(
+        default="http://localhost:3000"
     )
+
+    @property
+    def cors_origins(self) -> List[str]:
+        """Parse CORS origins from environment variable."""
+        if isinstance(self.BACKEND_CORS_ORIGINS, list):
+            return self.BACKEND_CORS_ORIGINS
+
+        # Handle comma-separated string
+        origins = str(self.BACKEND_CORS_ORIGINS)
+        if "," in origins:
+            return [o.strip() for o in origins.split(",")]
+
+        # Single origin
+        return [origins.strip()] if origins.strip() else ["http://localhost:3000"]
 
     # Database
     DATABASE_URL: Optional[str] = Field(default=None)
@@ -93,8 +107,8 @@ class Settings(BaseSettings):
     LOG_LOG_LEVEL: str = Field(default="INFO")
     LOG_LEVEL: str = Field(default="INFO")
     LOG_FILE: Optional[str] = Field(default=None)
-    LOG_FORMAT: str = Field(default="json")
-    LOG_JSON: bool = Field(default=True)
+    LOG_FORMAT: str = Field(default="%(asctime)s | %(levelname)-5s | %(name)s - %(message)s")
+    LOG_JSON: bool = Field(default=False)
     GROQ_API_KEY: Optional[str] = Field(default=None)
     ANTHROPIC_API_KEY: Optional[str] = Field(default=None)
     OPENROUTER_API_KEY: Optional[str] = Field(default=None)

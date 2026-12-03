@@ -67,3 +67,8 @@ backend/logs/
 DEVPOST_SUBMISSION.md
 PROJECT_PROPOSAL.md
 PROJECT_STORY.md
+
+# Document Ingestion Cache & PDFs
+data_cache/
+backend/data_cache/
+*.pdf

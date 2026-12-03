@@ -187,7 +187,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {ev.node_name && <span className="text-[#949CA9] font-normal">({ev.node_name})</span>}
                 </div>
 
-                {ev.message && (
+                {ev.message && ev.message !== '{}' && (
                   <div className="mt-1.5 text-[#949CA9] text-[11px] font-mono truncate bg-[#111318]/70 p-2 rounded border border-[#2C3340]">
                     {ev.message}
                   </div>

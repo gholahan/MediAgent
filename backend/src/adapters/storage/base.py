@@ -1,13 +1,9 @@
-"""Base - Import all models so Alembic autogenerate detects every table."""
+"""Base - Import all models so Alembic autogenerate detects every MediAgent table."""
 
 from src.adapters.storage.models import (  # noqa: F401
-    CompanyRecord,
-    FinancialDocumentRecord,
-    FinancialChunkRecord,
-    DebateTraceRecord,
-    DebateTurnRecord,
     UserRecord,
-    WatchlistRecord,
+    MedicalGuidelineChunkRecord,
+    PatientSessionRecord,
 )
 from sqlmodel import SQLModel
 

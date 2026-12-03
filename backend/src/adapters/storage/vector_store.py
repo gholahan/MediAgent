@@ -137,7 +137,8 @@ class PgVectorStore(VectorStore):
             search_results = []
             for row in rows:
                 record, distance = row
-                score = 1.0 - float(distance) if distance is not None else 0.0
+                dist_val = float(distance) if distance is not None else 0.0
+                score = 1.0 - dist_val
                 search_results.append(
                     VectorSearchResult(
                         id=str(record.id),
@@ -149,10 +150,20 @@ class PgVectorStore(VectorStore):
                             "chunk_index": record.chunk_index,
                             **record.metadata_json,
                         },
-                        score=score,
+                        similarity_score=score,
+                        distance=dist_val,
                     )
                 )
             return search_results
+
+    async def search(
+        self,
+        query_embedding: List[float],
+        top_k: int = 10,
+        filter_metadata: Optional[Dict[str, Any]] = None,
+    ) -> List[VectorSearchResult]:
+        """Implement abstract search method mandated by VectorStore port."""
+        return await self.similarity_search(query_embedding, k=top_k, filter_criteria=filter_metadata)
 
     async def delete_by_id(self, id: str) -> None:
         doc_id = UUID(id) if isinstance(id, str) else id
@@ -160,7 +171,27 @@ class PgVectorStore(VectorStore):
             await session.execute(delete(MedicalGuidelineChunkRecord).where(MedicalGuidelineChunkRecord.id == doc_id))
             await session.commit()
 
-    async def count(self) -> int:
+    async def delete_by_metadata(self, filter_metadata: Dict[str, Any]) -> int:
+        """Implement abstract delete_by_metadata mandated by VectorStore port."""
         async with (self._session if self._session else self._session_factory()) as session:
-            result = await session.execute(select(func.count()).select_from(MedicalGuidelineChunkRecord))
+            statement = select(MedicalGuidelineChunkRecord)
+            if "category" in filter_metadata:
+                statement = statement.where(MedicalGuidelineChunkRecord.category == filter_metadata["category"])
+            if "title" in filter_metadata:
+                statement = statement.where(MedicalGuidelineChunkRecord.title == filter_metadata["title"])
+
+            result = await session.execute(statement)
+            records = result.scalars().all()
+            count = len(records)
+            for rec in records:
+                await session.delete(rec)
+            await session.commit()
+            return count
+
+    async def count(self, filter_metadata: Optional[Dict[str, Any]] = None) -> int:
+        async with (self._session if self._session else self._session_factory()) as session:
+            statement = select(func.count()).select_from(MedicalGuidelineChunkRecord)
+            if filter_metadata and "category" in filter_metadata:
+                statement = statement.where(MedicalGuidelineChunkRecord.category == filter_metadata["category"])
+            result = await session.execute(statement)
             return result.scalar_one()

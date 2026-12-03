@@ -63,9 +63,10 @@ class PatientSessionRecord(SQLModel, table=True):
     medical_history: list[str] = Field(default=[], sa_column=Column(JSON))
     additional_notes: str | None = Field(default=None, sa_column=Column(Text))
 
-    # Debate & Triage results
+    # Triage results & conversational summary
     transcript: list[dict] = Field(default=[], sa_column=Column(JSON))
     urgency_level: str | None = Field(default=None, max_length=30)
     triage_assessment: dict | None = Field(default=None, sa_column=Column(JSON))
+    chat_response: str | None = Field(default=None, sa_column=Column(Text))
 
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

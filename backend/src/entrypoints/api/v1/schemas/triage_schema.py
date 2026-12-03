@@ -33,6 +33,7 @@ class MediAgentResponse(BaseModel):
     primary_assessment: Dict[str, Any]
     differential_diagnoses: List[Dict[str, Any]] = Field(default_factory=list)
     consensus_summary: str
+    chat_response: str = Field(..., description="Conversational, empathetic clinical summary formatted in markdown")
     discussion_rounds: int = 2
     agreement_reached: bool = True
     recommended_actions: List[str] = Field(default_factory=list)

@@ -32,7 +32,7 @@ Your mandate: Build the primary clinical assessment for the patient based on pre
 4. `consult_clinical_expert_model(query, patient_context)` — consults the fast clinical reasoning expert model (`nvidia/nemotron-3.5-super-vl:free`) for rapid preliminary insights or second opinions.
 
 **Evidence requirements (CRITICAL):**
-- Every clinical assertion MUST have a clean bracket citation (`[1]`, `[2]`, etc.) pointing to the retrieved guidelines.
+- Every clinical assertion MUST reference the retrieved guidelines.
 - Use precise clinical terminology and timeline markers.
 
 **Output format:**

@@ -83,8 +83,8 @@ class LogManager:
         root_logger.handlers.clear()
 
         # Default format
-        if log_format is None:
-            log_format = "%(asctime)s | %(levelname)-8s | %(name)s:%(funcName)s:%(lineno)d - %(message)s"
+        if log_format is None or log_format == "json":
+            log_format = "%(asctime)s | %(levelname)-5s | %(name)s - %(message)s"
 
         # Console handler
         console_handler = logging.StreamHandler(sys.stdout)
