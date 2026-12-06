@@ -195,6 +195,8 @@ class LangGraphClinicalEngine:
         output_content = response.content or ""
 
         run_id = state.get("run_id")
+        tool_results_map = {}  # Map tool_call_id -> result
+
         if hasattr(response, "tool_calls") and response.tool_calls:
             messages.append(response)
             for tc in response.tool_calls:
@@ -214,6 +216,10 @@ class LangGraphClinicalEngine:
                     except Exception as e:
                         logger.error(f"[{role_name}] Tool {tc['name']} error: {e}")
                         tool_result = {"error": str(e)}
+
+                    # Store result by tool_call_id
+                    tool_results_map[tc["id"]] = tool_result
+
                     if run_id:
                         await stream_manager.add_event(
                             run_id=run_id,
@@ -238,9 +244,20 @@ class LangGraphClinicalEngine:
                 }
             )
 
+        # Collect tool results for later use - now with correct mapping
+        tool_results_list = []
+        if hasattr(response, "tool_calls") and response.tool_calls:
+            for tc in response.tool_calls:
+                tool_results_list.append({
+                    "tool_name": tc["name"],
+                    "args": tc["args"],
+                    "result": tool_results_map.get(tc["id"])  # Get the actual result for this tool call
+                })
+
         return {
             output_key: [output_content],
-            "messages": [AIMessage(content=output_content)]
+            "messages": [AIMessage(content=output_content)],
+            "tool_results": tool_results_list
         }
 
     async def _arbitrator(self, state: ClinicalState) -> Dict[str, Any]:
@@ -265,10 +282,15 @@ class LangGraphClinicalEngine:
             f"Differential analysis cross-referenced drug interactions and alternate diagnoses."
         )
 
-        urgency = "URGENT" if duration > 7 or "chest pain" in "".join(presenting_symptoms).lower() else "ROUTINE"
+        # Determine urgency as enum value (temporary heuristic - should be LLM-driven)
+        from src.entrypoints.api.v1.schemas.triage_schema import UrgencyLevel
+        if duration > 7 or "chest pain" in "".join(presenting_symptoms).lower():
+            urgency = UrgencyLevel.URGENT
+        else:
+            urgency = UrgencyLevel.ROUTINE
 
         assessment = {
-            "urgency_level": urgency,
+            "urgency_level": urgency.value,
             "primary_assessment": primary_outputs[-1] if primary_outputs else "Primary assessment completed.",
             "differential_diagnoses": differential_outputs[-1] if differential_outputs else "Differential analysis completed.",
             "consensus_summary": summary,
@@ -325,6 +347,7 @@ class LangGraphClinicalEngine:
             "round_count": 0,
             "max_rounds": self.max_rounds,
             "next_agent": None,
+            "tool_results": [],
         }
 
         final_state = await self.workflow.ainvoke(initial_state)

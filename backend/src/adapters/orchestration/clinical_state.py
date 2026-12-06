@@ -25,6 +25,9 @@ class ClinicalState(TypedDict):
     triage_assessment: Optional[Dict[str, Any]]
     urgency_level: Optional[str]
 
+    # Tool execution results
+    tool_results: Annotated[List[Dict[str, Any]], add]
+
     # Message history (accumulated)
     messages: Annotated[List[BaseMessage], add]
 

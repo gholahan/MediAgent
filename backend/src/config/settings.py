@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     # Tavily
     TAVILY_API_KEY: Optional[str] = Field(default=None)
 
+    # OpenFDA
+    OPENFDA_API_KEY: Optional[str] = Field(default=None)
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

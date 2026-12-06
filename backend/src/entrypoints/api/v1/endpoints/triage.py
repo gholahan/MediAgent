@@ -21,6 +21,35 @@ router = APIRouter(prefix="/triage", tags=["Clinical Triage"])
 TRIAGE_SESSION_STORE: Dict[str, Any] = {}
 
 
+def extract_drug_interactions(triage_result: Dict[str, Any], medications: List[str]) -> List[Dict[str, Any]]:
+    """Extract real drug interaction data from tool results, or return fallback."""
+    tool_results = triage_result.get("tool_results", [])
+
+    # Find check_drug_interactions tool calls
+    for tool_call in tool_results:
+        if tool_call.get("tool_name") == "check_drug_interactions" and tool_call.get("result"):
+            result = tool_call["result"]
+            # Return the actual OpenFDA results
+            if isinstance(result, list) and result:
+                return result
+
+    # Fallback if no tool was called or failed
+    if not medications:
+        return [{
+            "drug": "None",
+            "status": "skipped",
+            "description": "No medications provided for interaction check.",
+            "source": "OpenFDA"
+        }]
+    else:
+        return [{
+            "drugs": medications,
+            "status": "not_checked",
+            "description": "Drug interaction check was not performed during triage. Tool may not have been invoked.",
+            "source": "OpenFDA"
+        }]
+
+
 def check_red_flags_deterministic(symptoms: List[str]) -> Dict[str, Any]:
     """Layer 0: Hardcoded deterministic red flag check before clinical discussion."""
     emergency_keywords = [
@@ -92,11 +121,13 @@ async def execute_background_triage(
         )
 
         assessment = triage_result.get("triage_assessment", {})
-        raw_urgency = red_flag_result["urgency"] if red_flag_result["urgency"] == UrgencyLevel.EMERGENCY else assessment.get("urgency_level", "routine")
-        try:
-            urgency = UrgencyLevel(str(raw_urgency).strip().lower())
-        except ValueError:
-            urgency = UrgencyLevel.ROUTINE
+        # Priority: emergency red flags > arbitrator assessment
+        if red_flag_result["urgency"] == UrgencyLevel.EMERGENCY:
+            urgency = UrgencyLevel.EMERGENCY
+        else:
+            # Get urgency from arbitrator (now returns enum value string)
+            urgency_str = assessment.get("urgency_level", "routine")
+            urgency = UrgencyLevel(urgency_str) if isinstance(urgency_str, str) else urgency_str
 
         primary_outputs = triage_result.get("primary_outputs", [])
         differential_outputs = triage_result.get("differential_outputs", [])
@@ -122,14 +153,12 @@ async def execute_background_triage(
             red_flags_detected=red_flag_result["red_flags"],
             primary_assessment={
                 "condition": "Primary Clinical Assessment",
-                "summary": primary_text,
-                "confidence": 0.82
+                "summary": primary_text
             },
             differential_diagnoses=[
                 {
                     "condition": "Alternative Differential Diagnosis",
-                    "summary": differential_text,
-                    "probability_score": 0.45
+                    "summary": differential_text
                 }
             ],
             consensus_summary=consensus_text,
@@ -146,13 +175,7 @@ async def execute_background_triage(
                 "Do I need further diagnostic tests or imaging?",
                 "What warning signs should prompt immediate emergency care?"
             ],
-            drug_interactions=[
-                {
-                    "drugs": request.current_medications,
-                    "status": "Checked via OpenFDA",
-                    "warning": "No major adverse drug interactions flagged for current medications." if not request.current_medications else "Reviewed concurrent medication list."
-                }
-            ],
+            drug_interactions=extract_drug_interactions(triage_result, request.current_medications),
             metadata={
                 "session_id": session_id,
                 "model": engine.model_name,
@@ -261,7 +284,7 @@ async def stream_triage_events(session_id: str) -> StreamingResponse:
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
-            "Connection": "keep-live",
+            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         }
     )
