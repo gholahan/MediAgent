@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     DATABASE_URL: Optional[str] = Field(default=None)
     DATABASE_URL_POOLED: Optional[str] = Field(default=None)
 
+    # Authentication
+    SECRET_KEY: str = Field(default="super-secret-key-mediagent-change-in-production-123456")
+    ALGORITHM: str = Field(default="HS256")
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30)
+    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30)
+
     @property
     def async_database_url(self) -> str:
         """Get async database URL safely parsed for asyncpg."""

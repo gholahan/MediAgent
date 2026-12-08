@@ -2,11 +2,13 @@
 
 import logging
 import uuid
-from fastapi import APIRouter, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, HTTPException, status, BackgroundTasks, Depends
 from typing import Dict, Any
 
 from src.adapters.storage.vector_store import PgVectorStore
 from src.adapters.embeddings.voyage_embedding import VoyageAIEmbeddingAdapter
+from src.adapters.storage.models import UserRecord
+from src.entrypoints.api.v1.auth.dependencies import get_current_user
 from src.domain.services.chunking import ChunkingService
 from src.adapters.ingestion.pdf_downloader import PDFDownloader
 from src.adapters.ingestion.pdf_extractor import PDFExtractorAdapter
@@ -66,6 +68,7 @@ async def process_clinical_document_background(
 async def ingest_clinical_document(
     request: IngestClinicalDocumentRequest,
     background_tasks: BackgroundTasks,
+    user: UserRecord = Depends(get_current_user),
 ):
     try:
         job_id = str(uuid.uuid4())
@@ -94,7 +97,10 @@ async def ingest_clinical_document(
 
 
 @router.get("/documents/ingest/status/{task_id}", response_model=DocumentTaskStatusResponse)
-async def get_document_task_status(task_id: str):
+async def get_document_task_status(
+    task_id: str,
+    user: UserRecord = Depends(get_current_user),
+):
     if task_id not in DOCUMENT_JOB_STORE:
         raise HTTPException(status_code=404, detail="Ingestion task not found")
 

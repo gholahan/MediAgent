@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useTriageStore } from '@/store/useTriageStore';
 import { INITIAL_NODES, INITIAL_EDGES } from '@/constants/triageFlow';
 import { apiClient } from '@/lib/axios';
+import { useUserStore } from '@/features/auth/user.store';
 
 export function useTriageExecution(setNodes: (nodes: any) => void, setEdges: (edges: any) => void) {
   const store = useTriageStore();
@@ -36,7 +37,7 @@ export function useTriageExecution(setNodes: (nodes: any) => void, setEdges: (ed
 
   const [triageResult, setTriageResult] = useState<any>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(420);
+  const [sidebarWidth, setSidebarWidth] = useState(370);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const timelineEndRef = useRef<HTMLDivElement>(null);
@@ -198,7 +199,7 @@ export function useTriageExecution(setNodes: (nodes: any) => void, setEdges: (ed
 
       setRunStatus('running');
 
-      const response = await apiClient.post('/api/v1/triage', {
+      const response = await apiClient.post('/triage', {
         patient_age: patientAge,
         patient_gender: patientGender,
         presenting_symptoms: symptomsList,
@@ -210,8 +211,10 @@ export function useTriageExecution(setNodes: (nodes: any) => void, setEdges: (ed
       const data = response.data;
       setTaskId(data.session_id);
 
-      const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-      const es = new EventSource(`${API_BASE}/api/v1/triage/stream/${data.session_id}`);
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const es = new EventSource(`${apiUrl}/triage/stream/${data.session_id}`, {
+        withCredentials: true,
+      });
       eventSourceRef.current = es;
 
       es.onmessage = (event) => {

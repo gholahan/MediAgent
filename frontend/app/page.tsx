@@ -16,6 +16,7 @@ import { Sidebar } from '@/components/Sidebar';
 import { ConfigModal } from '@/components/ConfigModal';
 import { TaskProgressToast } from '@/components/TaskProgressToast';
 import { TriageReportModal } from '@/components/TriageReportModal';
+import { UserSettingsMenu } from '@/components/UserSettingsMenu';
 
 export default function VisualizationDashboard() {
   const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_NODES);
@@ -44,6 +45,9 @@ export default function VisualizationDashboard() {
         />
 
         <div className="flex-1 relative">
+          <div className="absolute top-4 right-4 z-20">
+            <UserSettingsMenu />
+          </div>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -51,6 +55,7 @@ export default function VisualizationDashboard() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             fitView
+            fitViewOptions={{ padding: 0.3, maxZoom: 0.8 }}
             className="bg-[#111318]"
           >
             <Background color="#2C3340" gap={24} size={1} />

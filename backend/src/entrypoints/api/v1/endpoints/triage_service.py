@@ -19,7 +19,8 @@ TRIAGE_SESSION_STORE: Dict[str, Any] = {}
 async def execute_background_triage(
     session_id: str,
     request: MediAgentRequest,
-    red_flag_result: Dict[str, Any]
+    red_flag_result: Dict[str, Any],
+    user_id: Optional[str | uuid.UUID] = None
 ):
     """Background task: Run multi-agent clinical engine, stream SSE telemetry, generate chat_response, and persist PatientSessionRecord to PostgreSQL."""
     try:
@@ -110,6 +111,7 @@ async def execute_background_triage(
             patient_repo = SQLModelPatientRepository(database_url=settings.async_database_url)
             db_session_id = await patient_repo.create_session(
                 session_data={
+                    "user_id": user_id,
                     "patient_age": request.patient_age,
                     "patient_gender": request.patient_gender,
                     "presenting_symptoms": request.presenting_symptoms,

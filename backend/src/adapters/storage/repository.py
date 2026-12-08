@@ -33,9 +33,13 @@ class SQLModelPatientRepository:
         async with self.async_session() as session:
             # Use provided session_id or let the model generate one
             record_id = UUID(session_id) if session_id else None
+            user_id = session_data.get("user_id")
+            if isinstance(user_id, str):
+                user_id = UUID(user_id)
 
             record = PatientSessionRecord(
                 id=record_id,  # This will use provided ID or auto-generate if None
+                user_id=user_id,
                 patient_age=session_data.get("patient_age"),
                 patient_gender=session_data.get("patient_gender"),
                 presenting_symptoms=session_data.get("presenting_symptoms", []),
@@ -64,27 +68,38 @@ class SQLModelPatientRepository:
         self,
         skip: int = 0,
         limit: int = 50,
-        urgency_filter: Optional[str] = None
+        urgency_filter: Optional[str] = None,
+        user_id: Optional[UUID | str] = None
     ) -> List[PatientSessionRecord]:
-        """List patient sessions with pagination and optional urgency filtering."""
+        """List patient sessions with pagination, optional urgency filtering, and user_id scoping."""
         async with self.async_session() as session:
             statement = select(PatientSessionRecord).order_by(PatientSessionRecord.created_at.desc())
 
             if urgency_filter:
                 statement = statement.where(PatientSessionRecord.urgency_level == urgency_filter)
+            if user_id:
+                u_id = UUID(str(user_id)) if not isinstance(user_id, UUID) else user_id
+                statement = statement.where(PatientSessionRecord.user_id == u_id)
 
             statement = statement.offset(skip).limit(limit)
             result = await session.execute(statement)
             return list(result.scalars().all())
 
-    async def count_sessions(self, urgency_filter: Optional[str] = None) -> int:
-        """Count total patient sessions, optionally filtered by urgency."""
+    async def count_sessions(
+        self,
+        urgency_filter: Optional[str] = None,
+        user_id: Optional[UUID | str] = None
+    ) -> int:
+        """Count total patient sessions, optionally filtered by urgency and user_id."""
         from sqlalchemy import func
         async with self.async_session() as session:
             statement = select(func.count(PatientSessionRecord.id))
 
             if urgency_filter:
                 statement = statement.where(PatientSessionRecord.urgency_level == urgency_filter)
+            if user_id:
+                u_id = UUID(str(user_id)) if not isinstance(user_id, UUID) else user_id
+                statement = statement.where(PatientSessionRecord.user_id == u_id)
 
             result = await session.execute(statement)
             return result.scalar_one()

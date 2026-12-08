@@ -3,13 +3,15 @@
 import logging
 import uuid
 import json
-from fastapi import APIRouter, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, HTTPException, status, BackgroundTasks, Depends
 from fastapi.responses import StreamingResponse
 from typing import AsyncGenerator, Optional
 
 from src.adapters.orchestration.stream_manager import stream_manager
 from src.adapters.storage.repository import SQLModelPatientRepository
+from src.adapters.storage.models import UserRecord
 from src.config.settings import settings
+from src.entrypoints.api.v1.auth.dependencies import get_current_user, get_current_user_for_sse
 from src.entrypoints.api.v1.schemas.triage_schema import (
     MediAgentRequest,
     MediAgentResponse,
@@ -31,6 +33,7 @@ router = APIRouter(prefix="/triage", tags=["Clinical Triage"])
 async def run_clinical_triage(
     request: MediAgentRequest,
     background_tasks: BackgroundTasks,
+    user: UserRecord = Depends(get_current_user),
 ):
     """
     Start a new clinical triage session.
@@ -39,7 +42,7 @@ async def run_clinical_triage(
     Use /stream/{session_id} for real-time updates or /modal/{session_id} to retrieve results later.
     """
     try:
-        logger.info(f"Received triage request for symptoms: {request.presenting_symptoms}")
+        logger.info(f"Received triage request for symptoms from user {user.id}: {request.presenting_symptoms}")
 
         red_flag_result = check_red_flags_deterministic(request.presenting_symptoms)
 
@@ -53,7 +56,8 @@ async def run_clinical_triage(
             execute_background_triage,
             session_id=session_id,
             request=request,
-            red_flag_result=red_flag_result
+            red_flag_result=red_flag_result,
+            user_id=user.id
         )
 
         return {
@@ -71,7 +75,10 @@ async def run_clinical_triage(
 
 
 @router.get("/status/{session_id}", status_code=status.HTTP_200_OK, response_model=TriageStatusResponse)
-async def get_triage_in_memory_status(session_id: str):
+async def get_triage_in_memory_status(
+    session_id: str,
+    user: UserRecord = Depends(get_current_user),
+):
     """
     Check real-time in-memory status of an active triage session.
     """
@@ -88,7 +95,11 @@ async def get_triage_in_memory_status(session_id: str):
 
 
 @router.get("/stream/{session_id}")
-async def stream_triage_events(session_id: str) -> StreamingResponse:
+async def stream_triage_events(
+    session_id: str,
+    token: Optional[str] = None,
+    user: UserRecord = Depends(get_current_user_for_sse),
+) -> StreamingResponse:
     """Server-Sent Events (SSE) stream for real-time clinical discussion updates."""
     async def event_generator() -> AsyncGenerator[str, None]:
         async for event_data in stream_manager.stream_events(session_id):
@@ -107,7 +118,10 @@ async def stream_triage_events(session_id: str) -> StreamingResponse:
 
 
 @router.get("/{session_id}/modal", status_code=status.HTTP_200_OK, response_model=TriageModalResponse)
-async def get_triage_modal_data(session_id: str):
+async def get_triage_modal_data(
+    session_id: str,
+    user: UserRecord = Depends(get_current_user),
+):
     """
     Get lightweight triage data for frontend modal display.
 
@@ -122,6 +136,12 @@ async def get_triage_modal_data(session_id: str):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Triage session {session_id} not found"
+            )
+
+        if record.user_id and record.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access forbidden: Triage session belongs to another user"
             )
 
         # Check if triage is completed
@@ -169,7 +189,10 @@ async def get_triage_modal_data(session_id: str):
 
 
 @router.get("/{session_id}", status_code=status.HTTP_200_OK, response_model=MediAgentResponse)
-async def get_triage_result(session_id: str):
+async def get_triage_result(
+    session_id: str,
+    user: UserRecord = Depends(get_current_user),
+):
     """
     Get full detailed triage assessment from database.
 
@@ -183,6 +206,12 @@ async def get_triage_result(session_id: str):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Triage session {session_id} not found"
+            )
+
+        if record.user_id and record.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access forbidden: Triage session belongs to another user"
             )
 
         if record.triage_assessment:
@@ -207,10 +236,11 @@ async def get_triage_result(session_id: str):
 async def list_triage_sessions(
     skip: int = 0,
     limit: int = 50,
-    urgency: Optional[str] = None
+    urgency: Optional[str] = None,
+    user: UserRecord = Depends(get_current_user),
 ):
     """
-    List all triage sessions with pagination and optional filtering.
+    List all triage sessions scoped to the authenticated user with pagination and optional filtering.
 
     - skip: Pagination offset (default: 0)
     - limit: Max results, capped at 100 (default: 50)
@@ -229,8 +259,8 @@ async def list_triage_sessions(
                 detail=f"Invalid urgency level. Must be one of: {[u.value for u in UrgencyLevel]}"
             )
 
-        sessions = await patient_repo.list_sessions(skip=skip, limit=limit, urgency_filter=urgency)
-        total = await patient_repo.count_sessions(urgency_filter=urgency)
+        sessions = await patient_repo.list_sessions(skip=skip, limit=limit, urgency_filter=urgency, user_id=user.id)
+        total = await patient_repo.count_sessions(urgency_filter=urgency, user_id=user.id)
 
         session_summaries = [
             TriageSessionSummary(
@@ -263,7 +293,10 @@ async def list_triage_sessions(
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_200_OK)
-async def delete_triage_session(session_id: str):
+async def delete_triage_session(
+    session_id: str,
+    user: UserRecord = Depends(get_current_user),
+):
     """
     Permanently delete a triage session.
 
@@ -271,6 +304,20 @@ async def delete_triage_session(session_id: str):
     """
     try:
         patient_repo = SQLModelPatientRepository(database_url=settings.async_database_url)
+        record = await patient_repo.get_session_by_id(session_id)
+
+        if not record:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Triage session {session_id} not found"
+            )
+
+        if record.user_id and record.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access forbidden: Triage session belongs to another user"
+            )
+
         deleted = await patient_repo.delete_session(session_id)
 
         if not deleted:
